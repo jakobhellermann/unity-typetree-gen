@@ -20,6 +20,7 @@ use self_cell::self_cell;
 use rabex::UnityVersion;
 
 use crate::TypeTreeNode;
+use crate::enums::FieldEnums;
 use crate::generator::Generator;
 
 /// Resolves an assembly's bytes by name
@@ -159,6 +160,25 @@ impl AssemblyTypeTreeGenerator {
             tree.children.splice(0..0, header.children.iter().cloned());
         }
         Ok(Some(tree))
+    }
+
+    /// Enum types of the serialized fields of `namespace.type_name`.
+    pub fn field_enums(
+        &self,
+        loader: &Loader,
+        assembly_name: &str,
+        namespace: &str,
+        type_name: &str,
+    ) -> Result<Option<FieldEnums>, std::io::Error> {
+        let Some(primary) = self.resolution(assembly_name, loader)? else {
+            return Ok(None);
+        };
+        let Some((children, _)) = Generator::new(self, &self.unity_version, loader)
+            .read(primary, namespace, type_name, false)?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(crate::enums::collect(&children)))
     }
 
     /// Convenience: generate using a loader that reads `<managed_dir>/<assembly_name>`.

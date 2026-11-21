@@ -3,10 +3,12 @@
 //!
 //! See [`AssemblyTypeTreeGenerator`] for a usage example.
 mod assembly;
+mod enums;
 mod generator;
 mod template;
 
 pub use assembly::{AssemblyTypeTreeGenerator, Loader};
+pub use enums::{EnumDef, EnumField, FieldEnums};
 pub use rabex::UnityVersion;
 pub use rabex::typetree::TypeTreeNode;
 
@@ -25,6 +27,7 @@ pub(crate) fn assemble(children: Vec<TemplateField>, type_name: &str) -> TypeTre
         ty: type_name.to_string(),
         aligned: false,
         children,
+        enum_def: None,
     };
     let mut root = build_node(&base);
     // Unity always stores the MonoBehaviour/ScriptableObject root as variable-size (-1), even when every field is fixed.

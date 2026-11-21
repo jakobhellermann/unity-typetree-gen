@@ -45,6 +45,31 @@ namespace Fixtures
         public ULongEnum ule;
     }
 
+    [Flags]
+    public enum FlagsEnum { None = 0, Red = 1, Green = 2, Blue = 4, All = Red | Green | Blue }
+    public enum ExplicitEnum : short { Neg = -1, Zero = 0, AlsoZero = 0, Big = 1000 }
+
+    [Serializable]
+    public class EnumHolder
+    {
+        public IntEnum inner;
+        public int notAnEnum;
+    }
+
+    // Input for the `field_enums` test.
+    public class EnumFields : MonoBehaviour
+    {
+        public FlagsEnum flags;
+        public ExplicitEnum explicitValues;
+        public IntEnum[] array;
+        public List<UIntEnum> list;
+        public EnumHolder holder;
+        public List<EnumHolder> holders;
+        public Navigation.Mode nested;
+        public LongEnum skipped;
+        public int plain;
+    }
+
     public class Strings : MonoBehaviour
     {
         public string s;

@@ -68,6 +68,7 @@ const VERSIONS: &[&str] = &["6000.0.0f1", "2019.4.0f1", "5.0.0f1"];
 const FIXTURES: &[&str] = &[
     "Fixtures.Primitives",
     "Fixtures.Enums",
+    "Fixtures.EnumFields",
     "Fixtures.Strings",
     "Fixtures.NestedEnumField",
     "Fixtures.Pointers",
@@ -506,4 +507,99 @@ fn object_header_goes_in_front_of_unity_objects() {
         ["m_Enabled", "single", "many", "references"]
     );
     assert_eq!(names("ReferencedHolder"), ["inner", "count"]);
+}
+
+#[test]
+fn field_enums() {
+    use std::sync::Arc;
+    use unity_typetree_gen::{EnumDef, EnumField, FieldEnums};
+
+    let enum_def =
+        |assembly: &str, namespace: &str, name: &str, flags: bool, variants: &[(i64, &str)]| {
+            EnumField::Enum(Arc::new(EnumDef {
+                assembly: assembly.into(),
+                namespace: namespace.into(),
+                name: name.into(),
+                flags,
+                variants: variants.iter().map(|&(v, n)| (v, n.to_string())).collect(),
+            }))
+        };
+    let int_enum = || {
+        enum_def(
+            "Fixtures.dll",
+            "Fixtures",
+            "IntEnum",
+            false,
+            &[(0, "A"), (1, "B")],
+        )
+    };
+    let holder = || EnumField::Fields(FieldEnums([("inner".to_string(), int_enum())].into()));
+
+    let generator = new_generator(VERSIONS[0]);
+    let got = generator
+        .field_enums(&fixture_loader, "Fixtures.dll", "Fixtures", "EnumFields")
+        .unwrap()
+        .unwrap();
+
+    let want = FieldEnums(
+        [
+            (
+                "flags",
+                enum_def(
+                    "Fixtures.dll",
+                    "Fixtures",
+                    "FlagsEnum",
+                    true,
+                    &[
+                        (0, "None"),
+                        (1, "Red"),
+                        (2, "Green"),
+                        (4, "Blue"),
+                        (7, "All"),
+                    ],
+                ),
+            ),
+            (
+                "explicitValues",
+                enum_def(
+                    "Fixtures.dll",
+                    "Fixtures",
+                    "ExplicitEnum",
+                    false,
+                    &[(-1, "Neg"), (0, "Zero"), (0, "AlsoZero"), (1000, "Big")],
+                ),
+            ),
+            ("array", int_enum()),
+            (
+                "list",
+                enum_def(
+                    "Fixtures.dll",
+                    "Fixtures",
+                    "UIntEnum",
+                    false,
+                    &[(0, "A"), (1, "B")],
+                ),
+            ),
+            ("holder", holder()),
+            ("holders", holder()),
+            (
+                "nested",
+                enum_def(
+                    "UnityEngine.CoreModule.dll",
+                    "UnityEngine",
+                    "Navigation/Mode",
+                    false,
+                    &[
+                        (0, "Automatic"),
+                        (1, "Horizontal"),
+                        (2, "Vertical"),
+                        (3, "None"),
+                    ],
+                ),
+            ),
+        ]
+        .map(|(name, field)| (name.to_string(), field))
+        .into(),
+    );
+    assert_eq!(got, want);
 }

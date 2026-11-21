@@ -14,13 +14,17 @@
 //! propagates the argument into the base's fields.
 use std::io;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::assembly::AssemblyTypeTreeGenerator;
+use crate::enums::EnumDef;
 use crate::template::*;
 use dotnetdll::prelude::Resolution;
 use dotnetdll::resolved::Accessibility as Access;
 use dotnetdll::resolved::attribute::Attribute;
-use dotnetdll::resolved::members::{Accessibility, Field, MethodReferenceParent, UserMethod};
+use dotnetdll::resolved::members::{
+    Accessibility, Constant, Field, MethodReferenceParent, UserMethod,
+};
 use dotnetdll::resolved::types::{
     BaseType, Kind, MemberType, MethodType, ResolutionScope, TypeDefinition, TypeImplementation,
     TypeSource, UserType,
@@ -220,11 +224,13 @@ impl<'r> Generator<'r> {
             let kind = self.classify(field, element, &element_ctx, ctx.res, available_depth)?;
             let ty = kind.type_name();
             let plain_vector = kind.collection_is_plain_vector();
+            let enum_def = kind.enum_def();
             let mut node = TemplateField {
                 name: field.name.to_string(),
                 aligned: type_aligns_by_name(&ty),
                 ty,
                 children: kind.into_children(self.version),
+                enum_def,
             };
 
             if is_array_or_list {
@@ -263,7 +269,10 @@ impl<'r> Generator<'r> {
 
         if let Some(under) = self.enum_underlying(rt.res, rt.def) {
             let ty = convert_base_to_primitive(&under).unwrap_or("int");
-            return Ok(FieldKind::Primitive(ty.to_string()));
+            return Ok(FieldKind::Enum {
+                ty: ty.to_string(),
+                def: Arc::new(enum_def(rt.res, rt.def)?),
+            });
         }
         if self.derives_from_ueobject(rt.res, rt.def)? {
             return Ok(FieldKind::PPtr(rt.def.name.to_string()));
@@ -611,9 +620,10 @@ impl<'r> Generator<'r> {
 /// the emitted node (type name + children) and, where it differs, how a
 /// collection of it is wrapped.
 enum FieldKind {
-    /// A primitive scalar (its AssetsTools type name), or an enum reduced to its
-    /// underlying primitive.
+    /// A primitive scalar (its AssetsTools type name).
     Primitive(String),
+    /// An enum, serialized as `ty`.
+    Enum { ty: String, def: Arc<EnumDef> },
     /// A `string` (with its hardcoded `Array of char` children).
     String,
     /// A reference to a `UnityEngine.Object`, serialized as `PPtr<$Name>`.
@@ -631,7 +641,7 @@ enum FieldKind {
 impl FieldKind {
     fn type_name(&self) -> String {
         match self {
-            FieldKind::Primitive(ty) => ty.clone(),
+            FieldKind::Primitive(ty) | FieldKind::Enum { ty, .. } => ty.clone(),
             FieldKind::String => "string".to_string(),
             FieldKind::PPtr(name) => format!("PPtr<${name}>"),
             FieldKind::ManagedReference => "managedReference".to_string(),
@@ -641,7 +651,7 @@ impl FieldKind {
 
     fn into_children(self, version: &UnityVersion) -> Vec<TemplateField> {
         match self {
-            FieldKind::Primitive(_) => Vec::new(),
+            FieldKind::Primitive(_) | FieldKind::Enum { .. } => Vec::new(),
             FieldKind::String => string_children(),
             FieldKind::PPtr(_) => pptr_children(version),
             FieldKind::ManagedReference => managed_reference_children(version),
@@ -655,9 +665,72 @@ impl FieldKind {
     fn collection_is_plain_vector(&self) -> bool {
         matches!(
             self,
-            FieldKind::Primitive(_) | FieldKind::String | FieldKind::PPtr(_)
+            FieldKind::Primitive(_)
+                | FieldKind::Enum { .. }
+                | FieldKind::String
+                | FieldKind::PPtr(_)
         )
     }
+
+    fn enum_def(&self) -> Option<Arc<EnumDef>> {
+        match self {
+            FieldKind::Enum { def, .. } => Some(Arc::clone(def)),
+            _ => None,
+        }
+    }
+}
+
+fn enum_def(res: &Resolution, def: &TypeDefinition) -> Result<EnumDef, io::Error> {
+    let mut name = def.name.to_string();
+    let mut outermost = def;
+    while let Some(encloser) = outermost.encloser {
+        outermost = &res[encloser];
+        name = format!("{}/{name}", outermost.name);
+    }
+
+    let variants = def
+        .fields
+        .iter()
+        .filter(|field| field.static_member && field.literal)
+        .map(|field| {
+            let value = field
+                .default
+                .as_ref()
+                .and_then(constant_as_i64)
+                .ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("enum literal {name}.{} has no integer value", field.name),
+                    )
+                })?;
+            Ok((value, field.name.to_string()))
+        })
+        .collect::<Result<_, io::Error>>()?;
+
+    Ok(EnumDef {
+        assembly: format!("{}.dll", assembly_name(res)),
+        namespace: outermost.namespace.as_deref().unwrap_or("").to_string(),
+        flags: def
+            .attributes
+            .iter()
+            .any(|a| attribute_type_name(a, res).as_deref() == Some("System.FlagsAttribute")),
+        name,
+        variants,
+    })
+}
+
+fn constant_as_i64(constant: &Constant) -> Option<i64> {
+    Some(match *constant {
+        Constant::Int8(v) => v.into(),
+        Constant::UInt8(v) => v.into(),
+        Constant::Int16(v) => v.into(),
+        Constant::UInt16(v) => v.into(),
+        Constant::Int32(v) => v.into(),
+        Constant::UInt32(v) => v.into(),
+        Constant::Int64(v) => v,
+        Constant::UInt64(v) => i64::try_from(v).ok()?,
+        _ => return None,
+    })
 }
 
 /// `type_name` names a nested type the way Unity does, `Outer/Inner`.

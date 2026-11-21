@@ -8,7 +8,11 @@
 //! is set explicitly here (matching the C# `align` arguments); the dynamically
 //! generated fields in [`crate::generator`] derive it from the value type via
 //! [`type_aligns_by_name`].
+use std::sync::Arc;
+
 use rabex::UnityVersion;
+
+use crate::enums::EnumDef;
 
 #[derive(Debug, Clone)]
 pub(crate) struct TemplateField {
@@ -16,6 +20,7 @@ pub(crate) struct TemplateField {
     pub ty: String,
     pub aligned: bool,
     pub children: Vec<TemplateField>,
+    pub enum_def: Option<Arc<EnumDef>>,
 }
 
 fn node(name: &str, ty: &str, aligned: bool, children: Vec<TemplateField>) -> TemplateField {
@@ -24,6 +29,7 @@ fn node(name: &str, ty: &str, aligned: bool, children: Vec<TemplateField>) -> Te
         ty: ty.to_string(),
         aligned,
         children,
+        enum_def: None,
     }
 }
 
@@ -150,7 +156,10 @@ pub(crate) fn string_children() -> Vec<TemplateField> {
 /// alignment is NOT decided here — `build_node` sets it from the element kind via rabex's `classify()` (Unity aligns
 /// arrays of scalars/strings, not arrays of structs). The element's own align is dropped.
 fn array_of(field: TemplateField) -> Vec<TemplateField> {
-    let data = node("data", &field.ty, false, field.children);
+    let data = TemplateField {
+        enum_def: field.enum_def,
+        ..node("data", &field.ty, false, field.children)
+    };
     vec![node("Array", "Array", false, vec![int_f("size"), data])]
 }
 
