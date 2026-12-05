@@ -69,6 +69,10 @@ const FIXTURES: &[&str] = &[
     "Fixtures.Primitives",
     "Fixtures.Enums",
     "Fixtures.EnumFields",
+    "Fixtures.DefaultsBase",
+    "Fixtures.Defaults",
+    "Fixtures.ChainedDefaults",
+    "Fixtures.BranchingDefaults",
     "Fixtures.Strings",
     "Fixtures.NestedEnumField",
     "Fixtures.Pointers",
@@ -602,4 +606,55 @@ fn field_enums() {
         .into(),
     );
     assert_eq!(got, want);
+}
+
+#[test]
+fn field_defaults() {
+    use unity_typetree_gen::{FieldDefault, FieldDefaults};
+
+    fn defaults<const N: usize>(fields: [(&str, FieldDefault); N]) -> FieldDefaults {
+        FieldDefaults(
+            fields
+                .map(|(name, default)| (name.to_string(), default))
+                .into(),
+        )
+    }
+    let generator = new_generator(VERSIONS[0]);
+    let read = |type_name: &str| {
+        generator
+            .field_defaults(&fixture_loader, "Fixtures.dll", "Fixtures", type_name)
+            .unwrap()
+            .unwrap()
+    };
+
+    let holder = || FieldDefault::Fields(defaults([("value", FieldDefault::Int(7))]));
+    assert_eq!(
+        read("Defaults"),
+        defaults([
+            ("baseValue", FieldDefault::Int(3)),
+            ("overridden", FieldDefault::Float(2.0)),
+            ("flag", FieldDefault::Int(1)),
+            ("number", FieldDefault::Int(-5)),
+            ("big", FieldDefault::Int(1 << 40)),
+            ("ratio", FieldDefault::Float(0.5)),
+            ("precise", FieldDefault::Float(0.25)),
+            ("text", FieldDefault::String("hi".to_string())),
+            ("enumValue", FieldDefault::Int(1)),
+            ("computed", FieldDefault::Unknown),
+            ("holder", holder()),
+            ("holders", holder()),
+            ("privateFlag", FieldDefault::Int(1)),
+        ])
+    );
+    assert_eq!(
+        read("ChainedDefaults"),
+        defaults([
+            ("initialized", FieldDefault::Int(1)),
+            ("fromParameter", FieldDefault::Unknown),
+        ])
+    );
+    assert_eq!(
+        read("BranchingDefaults"),
+        defaults([("conditional", FieldDefault::Unknown)])
+    );
 }

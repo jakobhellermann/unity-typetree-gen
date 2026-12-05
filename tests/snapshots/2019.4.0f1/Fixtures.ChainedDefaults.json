@@ -1,0 +1,20 @@
+[
+  {
+    "m_Type": "ChainedDefaults",
+    "m_Name": "Base",
+    "m_Level": 0,
+    "m_MetaFlag": 0
+  },
+  {
+    "m_Type": "int",
+    "m_Name": "initialized",
+    "m_Level": 1,
+    "m_MetaFlag": 0
+  },
+  {
+    "m_Type": "int",
+    "m_Name": "fromParameter",
+    "m_Level": 1,
+    "m_MetaFlag": 0
+  }
+]

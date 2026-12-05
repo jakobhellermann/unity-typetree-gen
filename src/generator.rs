@@ -17,6 +17,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::assembly::AssemblyTypeTreeGenerator;
+use crate::defaults::{self, Assignments};
 use crate::enums::EnumDef;
 use crate::template::*;
 use dotnetdll::prelude::Resolution;
@@ -103,6 +104,7 @@ pub(crate) struct Generator<'r> {
     version: &'r UnityVersion,
     loader: &'r crate::assembly::Loader<'r>,
     using_managed_reference: bool,
+    read_defaults: bool,
 }
 
 impl<'r> Generator<'r> {
@@ -116,7 +118,14 @@ impl<'r> Generator<'r> {
             version,
             loader,
             using_managed_reference: false,
+            read_defaults: false,
         }
+    }
+
+    /// Fill [`TemplateField::default`] from the constructors.
+    pub(crate) fn with_defaults(mut self) -> Self {
+        self.read_defaults = true;
+        self
     }
 
     /// The serialized fields of `namespace.type_name` in `primary`, and whether it gets the object
@@ -142,7 +151,14 @@ impl<'r> Generator<'r> {
 
         let mut children = Vec::new();
         let limit = serialization_limit(self.version);
-        self.recursive_type_load(&TypeCtx::root(res), def, &mut children, limit, true)?;
+        self.recursive_type_load(
+            &TypeCtx::root(res),
+            def,
+            &mut children,
+            limit,
+            true,
+            &Assignments::new(),
+        )?;
 
         // the data of [SerializeReference] fields goes into one registry at the end of the
         // object, so a class only ever held by such a field has none of its own
@@ -161,16 +177,26 @@ impl<'r> Generator<'r> {
         out: &mut Vec<TemplateField>,
         available_depth: i32,
         is_recursive_call: bool,
+        derived: &Assignments,
     ) -> Result<(), io::Error> {
         let depth = if is_recursive_call {
             available_depth
         } else {
             available_depth - 1
         };
+
+        // a derived constructor runs its body after the base constructor, so its assignments win
+        let mut assignments = if self.read_defaults {
+            defaults::constructor_assignments(ctx.res, def)?
+        } else {
+            Assignments::new()
+        };
+        assignments.extend(derived.iter().map(|(k, v)| (k.clone(), v.clone())));
+
         if let Some(base) = self.inherited_base(ctx, def)? {
-            self.recursive_type_load(&base.ctx(), base.def, out, depth, true)?;
+            self.recursive_type_load(&base.ctx(), base.def, out, depth, true, &assignments)?;
         }
-        out.extend(self.read_types(ctx, def, depth)?);
+        out.extend(self.read_types(ctx, def, depth, &assignments)?);
         Ok(())
     }
 
@@ -195,6 +221,7 @@ impl<'r> Generator<'r> {
         ctx: &TypeCtx<'r>,
         def: &'r TypeDefinition<'r>,
         available_depth: i32,
+        assignments: &Assignments,
     ) -> Result<Vec<TemplateField>, io::Error> {
         let mut out = Vec::new();
         for fi in self.acceptable_fields(ctx, def, available_depth)? {
@@ -231,6 +258,7 @@ impl<'r> Generator<'r> {
                 ty,
                 children: kind.into_children(self.version),
                 enum_def,
+                default: None,
             };
 
             if is_array_or_list {
@@ -240,6 +268,7 @@ impl<'r> Generator<'r> {
                     vector_with_type(node)
                 };
             }
+            node.default = assignments.get(&*field.name).cloned().flatten();
             out.push(node);
         }
         Ok(out)
@@ -306,7 +335,14 @@ impl<'r> Generator<'r> {
         available_depth: i32,
     ) -> Result<Vec<TemplateField>, io::Error> {
         let mut out = Vec::new();
-        self.recursive_type_load(&rt.ctx(), rt.def, &mut out, available_depth, false)?;
+        self.recursive_type_load(
+            &rt.ctx(),
+            rt.def,
+            &mut out,
+            available_depth,
+            false,
+            &Assignments::new(),
+        )?;
         Ok(out)
     }
 

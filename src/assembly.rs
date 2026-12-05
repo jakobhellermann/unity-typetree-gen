@@ -20,6 +20,7 @@ use self_cell::self_cell;
 use rabex::UnityVersion;
 
 use crate::TypeTreeNode;
+use crate::defaults::FieldDefaults;
 use crate::enums::FieldEnums;
 use crate::generator::Generator;
 
@@ -112,11 +113,10 @@ impl AssemblyTypeTreeGenerator {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e),
         };
-        // Type trees only need type/field metadata, never method IL — skipping
-        // method bodies avoids the expensive part of parsing large assemblies.
+        // Only constructors are ever decoded, for `field_defaults`.
         #[allow(clippy::needless_update)] // improves patchability
         let mut options = ReadOptions::default();
-        options.skip_method_bodies = true;
+        options.lazy_method_bodies = true;
         options.lazy_method_signatures = true;
 
         let assembly = LoadedAssembly::try_new(bytes.into_boxed_slice(), |bytes| {
@@ -179,6 +179,26 @@ impl AssemblyTypeTreeGenerator {
             return Ok(None);
         };
         Ok(Some(crate::enums::collect(&children)))
+    }
+
+    /// Values the parameterless constructors assign to the serialized fields of `namespace.type_name`.
+    pub fn field_defaults(
+        &self,
+        loader: &Loader,
+        assembly_name: &str,
+        namespace: &str,
+        type_name: &str,
+    ) -> Result<Option<FieldDefaults>, std::io::Error> {
+        let Some(primary) = self.resolution(assembly_name, loader)? else {
+            return Ok(None);
+        };
+        let Some((children, _)) = Generator::new(self, &self.unity_version, loader)
+            .with_defaults()
+            .read(primary, namespace, type_name, false)?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(crate::defaults::collect(&children)))
     }
 
     /// Convenience: generate using a loader that reads `<managed_dir>/<assembly_name>`.

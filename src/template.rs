@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use rabex::UnityVersion;
 
+use crate::defaults::FieldDefault;
 use crate::enums::EnumDef;
 
 #[derive(Debug, Clone)]
@@ -21,6 +22,7 @@ pub(crate) struct TemplateField {
     pub aligned: bool,
     pub children: Vec<TemplateField>,
     pub enum_def: Option<Arc<EnumDef>>,
+    pub default: Option<FieldDefault>,
 }
 
 fn node(name: &str, ty: &str, aligned: bool, children: Vec<TemplateField>) -> TemplateField {
@@ -30,6 +32,7 @@ fn node(name: &str, ty: &str, aligned: bool, children: Vec<TemplateField>) -> Te
         aligned,
         children,
         enum_def: None,
+        default: None,
     }
 }
 

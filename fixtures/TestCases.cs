@@ -70,6 +70,66 @@ namespace Fixtures
         public int plain;
     }
 
+    // Inputs for the `field_defaults` test.
+    public class DefaultsBase : MonoBehaviour
+    {
+        public int baseValue = 3;
+        public float overridden = 1f;
+    }
+
+    [Serializable]
+    public class DefaultsHolder
+    {
+        public int value = 7;
+        public int zero;
+    }
+
+    public class Defaults : DefaultsBase
+    {
+        public bool flag = true;
+        public bool unset;
+        public int number = -5;
+        public long big = 1L << 40;
+        public float ratio = 0.5f;
+        public double precise = 0.25;
+        public string text = "hi";
+        public IntEnum enumValue = IntEnum.B;
+        public List<int> list = new List<int>();
+        public Vector3 computed = new Vector3 { x = 1 };
+        public DefaultsHolder holder = new DefaultsHolder();
+        public DefaultsHolder[] holders;
+        [SerializeField] private bool privateFlag = true;
+
+        public Defaults()
+        {
+            overridden = 2f;
+        }
+    }
+
+    public class ChainedDefaults : MonoBehaviour
+    {
+        public int initialized = 1;
+        public int fromParameter;
+
+        public ChainedDefaults() : this(5) { }
+
+        public ChainedDefaults(int fromParameter)
+        {
+            this.fromParameter = fromParameter;
+        }
+    }
+
+    public class BranchingDefaults : MonoBehaviour
+    {
+        private static bool condition;
+        public int conditional;
+
+        public BranchingDefaults()
+        {
+            if (condition) conditional = 1;
+        }
+    }
+
     public class Strings : MonoBehaviour
     {
         public string s;

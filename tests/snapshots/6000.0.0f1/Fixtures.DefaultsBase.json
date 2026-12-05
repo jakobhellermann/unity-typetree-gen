@@ -1,0 +1,20 @@
+[
+  {
+    "m_Type": "DefaultsBase",
+    "m_Name": "Base",
+    "m_Level": 0,
+    "m_MetaFlag": 0
+  },
+  {
+    "m_Type": "int",
+    "m_Name": "baseValue",
+    "m_Level": 1,
+    "m_MetaFlag": 0
+  },
+  {
+    "m_Type": "float",
+    "m_Name": "overridden",
+    "m_Level": 1,
+    "m_MetaFlag": 0
+  }
+]
