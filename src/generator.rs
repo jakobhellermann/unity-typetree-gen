@@ -932,7 +932,7 @@ fn base_primitive_full_name(member: &MemberType) -> Option<String> {
     )
 }
 
-fn method_type_name(mt: &MethodType, res: &Resolution) -> Option<String> {
+pub(crate) fn method_type_name(mt: &MethodType, res: &Resolution) -> Option<String> {
     if let MethodType::Base(b) = mt
         && let BaseType::Type { source, .. } = &**b
     {

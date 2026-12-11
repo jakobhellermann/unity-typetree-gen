@@ -3,6 +3,7 @@
 //!
 //! See [`AssemblyTypeTreeGenerator`] for a usage example.
 mod assembly;
+mod builtins;
 mod defaults;
 mod enums;
 mod generator;

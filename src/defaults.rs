@@ -6,7 +6,7 @@ use std::io;
 use dotnetdll::prelude::Resolution;
 use dotnetdll::resolution::{MethodIndex, TypeIndex};
 use dotnetdll::resolved::il::Instruction;
-use dotnetdll::resolved::members::{FieldSource, MethodSource, UserMethod};
+use dotnetdll::resolved::members::{FieldSource, MethodReferenceParent, MethodSource, UserMethod};
 use dotnetdll::resolved::types::TypeDefinition;
 
 use crate::template::TemplateField;
@@ -21,10 +21,12 @@ pub enum FieldDefault {
     Int(i64),
     Float(f64),
     String(String),
-    /// Assigned something other than a constant, e.g. `new Vector3(1, 1, 1)` or a method result.
+    /// Assigned something the constructor evaluation doesn't model, e.g. a method result.
     Unknown,
     /// Nested class or struct; for array and list fields: the element.
     Fields(FieldDefaults),
+    /// An array with exactly these elements, e.g. the keyframes of `AnimationCurve.Linear`.
+    Array(Vec<FieldDefault>),
 }
 
 /// Constructor assignments by field name; `None` resets the field to its zero value, e.g. `= new List<int>()`.
@@ -60,28 +62,154 @@ fn assignments_of(
     let instructions = &res.method_body(ctor).map_err(invalid_data)?.instructions;
     let branches = instructions.iter().any(is_branch);
 
+    // `None` after an instruction the evaluator doesn't model: the stack depth is lost.
+    let mut stack = Some(Vec::new());
     for (i, instruction) in instructions.iter().enumerate() {
-        match instruction {
-            Instruction::Call {
-                param0: MethodSource::User(UserMethod::Definition(callee)),
-                ..
-            } if callee.parent_type() == ty && res[*callee].name == ".ctor" => {
-                assignments_of(res, ty, *callee, out)?;
-            }
-            Instruction::StoreField { param0: field, .. }
-            | Instruction::StoreFieldSkipNullCheck(field) => {
-                let value = match instructions[..i] {
-                    [.., Instruction::LoadArgument(0), ref value] if !branches => {
-                        assigned_value(res, value)?
-                    }
+        if let Instruction::StoreField { param0: field, .. }
+        | Instruction::StoreFieldSkipNullCheck(field) = instruction
+        {
+            let name = field_name(res, field).to_string();
+            let value = match stack.as_mut().map(|stack| (stack.pop(), stack.pop())) {
+                Some((Some(value), Some(Slot::This))) => value.into_default(),
+                // a store into an object the stack still holds copies of, e.g.
+                // `newobj FsmAnimationCurve; dup; …; stfld FsmAnimationCurve::curve`
+                Some((Some(_), Some(_))) => {
+                    stack = None;
+                    continue;
+                }
+                Some(_) => {
+                    return Err(invalid_data(format!(
+                        "IL stack underflow at stfld {name} in {}",
+                        res[ctor].name
+                    )));
+                }
+                None => match instructions[..i] {
+                    [.., Instruction::LoadArgument(0), ref value] => window_value(res, value)?,
                     _ => Some(FieldDefault::Unknown),
-                };
-                out.insert(field_name(res, field).to_string(), value);
+                },
+            };
+            let value = if branches {
+                Some(FieldDefault::Unknown)
+            } else {
+                value
+            };
+            out.insert(name, value);
+            continue;
+        }
+
+        if let Some(current) = stack.as_mut() {
+            let modeled = step(res, ty, instruction, current, out)?;
+            if !modeled {
+                stack = None;
             }
-            _ => {}
         }
     }
     Ok(())
+}
+
+/// A value on the IL evaluation stack of a constructor.
+#[derive(Debug, Clone)]
+pub(crate) enum Slot {
+    /// `ldarg.0`
+    This,
+    /// `null`, `new T()` and `Array.Empty<T>()`, which serialize like a missing field.
+    Reset,
+    Value(FieldDefault),
+}
+
+impl Slot {
+    fn into_default(self) -> Option<FieldDefault> {
+        match self {
+            Slot::This => Some(FieldDefault::Unknown),
+            Slot::Reset => None,
+            Slot::Value(value) => Some(value),
+        }
+    }
+}
+
+/// Apply `instruction` to `stack`; `false` if the evaluator doesn't model it.
+fn step(
+    res: &Resolution,
+    ty: TypeIndex,
+    instruction: &Instruction,
+    stack: &mut Vec<Slot>,
+    out: &mut Assignments,
+) -> Result<bool, io::Error> {
+    match instruction {
+        Instruction::LoadArgument(0) => stack.push(Slot::This),
+        Instruction::Duplicate => match stack.last() {
+            Some(top) => stack.push(top.clone()),
+            None => return Ok(false),
+        },
+        Instruction::Pop => {
+            if stack.pop().is_none() {
+                return Ok(false);
+            }
+        }
+        Instruction::NewObject(ctor) => {
+            let callee = Callee::new(res, ctor)?;
+            if !pop_n(stack, callee.parameters) {
+                return Ok(false);
+            }
+            stack.push(match callee.parameters {
+                0 => Slot::Reset,
+                _ => Slot::Value(FieldDefault::Unknown),
+            });
+        }
+        Instruction::Call {
+            param0: MethodSource::User(UserMethod::Definition(callee)),
+            ..
+        } if callee.parent_type() == ty && res[*callee].name == ".ctor" => {
+            let parameters = res
+                .method_signature(*callee)
+                .map_err(invalid_data)?
+                .parameters
+                .len();
+            if !pop_n(stack, parameters + 1) {
+                return Ok(false);
+            }
+            assignments_of(res, ty, *callee, out)?;
+        }
+        Instruction::Call { param0: source, .. }
+        | Instruction::CallVirtual { param0: source, .. } => {
+            let callee = Callee::new(res, method_of(source))?;
+            let Some(args) = stack
+                .len()
+                .checked_sub(callee.parameters)
+                .map(|start| stack.split_off(start))
+            else {
+                return Ok(false);
+            };
+            if callee.instance && stack.pop().is_none() {
+                return Ok(false);
+            }
+            if callee.returns {
+                let result = match &callee.type_name {
+                    Some(type_name) if !callee.instance => {
+                        crate::builtins::call(type_name, &callee.name, &args)
+                    }
+                    _ => None,
+                };
+                stack.push(result.unwrap_or(Slot::Value(FieldDefault::Unknown)));
+            }
+        }
+        other => match constant(other) {
+            Some(value) => stack.push(Slot::Value(value)),
+            None if matches!(other, Instruction::LoadNull) => stack.push(Slot::Reset),
+            None => return Ok(false),
+        },
+    }
+    Ok(true)
+}
+
+fn pop_n(stack: &mut Vec<Slot>, n: usize) -> bool {
+    match stack.len().checked_sub(n) {
+        Some(len) => {
+            stack.truncate(len);
+            true
+        }
+        None => false,
+    }
 }
 
 /// A store behind a branch may not run, so its value is not the default.
@@ -102,36 +230,71 @@ fn is_branch(instruction: &Instruction) -> bool {
     )
 }
 
-fn assigned_value(
-    res: &Resolution,
-    instruction: &Instruction,
-) -> Result<Option<FieldDefault>, io::Error> {
-    Ok(Some(match instruction {
+/// The value of a constant-loading instruction; `None` for `ldnull` and every other instruction.
+fn constant(instruction: &Instruction) -> Option<FieldDefault> {
+    Some(match instruction {
         Instruction::LoadConstantInt32(v) => FieldDefault::Int((*v).into()),
         Instruction::LoadConstantInt64(v) => FieldDefault::Int(*v),
         Instruction::LoadConstantFloat32(v) => FieldDefault::Float((*v).into()),
         Instruction::LoadConstantFloat64(v) => FieldDefault::Float(*v),
         Instruction::LoadString(utf16) => FieldDefault::String(String::from_utf16_lossy(utf16)),
-        Instruction::LoadNull => return Ok(None),
-        Instruction::NewObject(ctor) if constructor_arity(res, ctor)? == 0 => return Ok(None),
-        _ => FieldDefault::Unknown,
-    }))
+        _ => return None,
+    })
 }
 
-fn constructor_arity(res: &Resolution, ctor: &UserMethod) -> Result<usize, io::Error> {
-    let parameters = match ctor {
-        UserMethod::Definition(idx) => res
-            .method_signature(*idx)
-            .map_err(invalid_data)?
-            .parameters
-            .len(),
-        UserMethod::Reference(idx) => res
-            .method_ref_signature(*idx)
-            .map_err(invalid_data)?
-            .parameters
-            .len(),
-    };
-    Ok(parameters)
+/// The value `ldarg.0; <instruction>; stfld` stores, without the stack before it.
+fn window_value(
+    res: &Resolution,
+    instruction: &Instruction,
+) -> Result<Option<FieldDefault>, io::Error> {
+    Ok(match instruction {
+        Instruction::LoadNull => None,
+        Instruction::NewObject(ctor) if Callee::new(res, ctor)?.parameters == 0 => None,
+        other => Some(constant(other).unwrap_or(FieldDefault::Unknown)),
+    })
+}
+
+fn method_of(source: &MethodSource) -> &UserMethod {
+    match source {
+        MethodSource::User(method) => method,
+        MethodSource::Generic(generic) => &generic.base,
+    }
+}
+
+struct Callee {
+    /// Full name of the declaring type, e.g. `UnityEngine.Vector3`.
+    type_name: Option<String>,
+    name: String,
+    parameters: usize,
+    instance: bool,
+    returns: bool,
+}
+
+impl Callee {
+    fn new(res: &Resolution, method: &UserMethod) -> Result<Callee, io::Error> {
+        let (type_name, name, signature) = match method {
+            UserMethod::Definition(idx) => (
+                Some(res[idx.parent_type()].type_name()),
+                &res[*idx].name,
+                res.method_signature(*idx).map_err(invalid_data)?,
+            ),
+            UserMethod::Reference(idx) => (
+                match &res[*idx].parent {
+                    MethodReferenceParent::Type(ty) => crate::generator::method_type_name(ty, res),
+                    _ => None,
+                },
+                &res[*idx].name,
+                res.method_ref_signature(*idx).map_err(invalid_data)?,
+            ),
+        };
+        Ok(Callee {
+            type_name,
+            name: name.to_string(),
+            parameters: signature.parameters.len(),
+            instance: signature.instance,
+            returns: signature.return_type.1.is_some(),
+        })
+    }
 }
 
 fn field_name<'r>(res: &'r Resolution, field: &FieldSource) -> &'r str {

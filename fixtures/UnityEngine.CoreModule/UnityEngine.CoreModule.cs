@@ -23,8 +23,17 @@ namespace UnityEngine
     public sealed class SerializeReference : System.Attribute { }
     public sealed class HideInInspector : System.Attribute { }
 
-    public struct Vector2 { public float x, y; }
-    public struct Vector3 { public float x, y, z; }
+    public struct Vector2
+    {
+        public float x, y;
+        public static implicit operator Vector2(Vector3 v) => new Vector2 { x = v.x, y = v.y };
+    }
+    public struct Vector3
+    {
+        public float x, y, z;
+        public static Vector3 one => new Vector3 { x = 1, y = 1, z = 1 };
+        public static Vector3 operator *(float d, Vector3 a) => new Vector3 { x = a.x * d, y = a.y * d, z = a.z * d };
+    }
     public struct Vector4 { public float x, y, z, w; }
     public struct Quaternion { public float x, y, z, w; }
     public struct Vector2Int { public int x, y; }
@@ -37,7 +46,11 @@ namespace UnityEngine
     public struct LayerMask { public int value; }
 
     public class RectOffset { public int left, right, top, bottom; }
-    public class AnimationCurve { }
+    public class AnimationCurve
+    {
+        public static AnimationCurve Linear(float timeStart, float valueStart, float timeEnd, float valueEnd) => new AnimationCurve();
+        public static AnimationCurve EaseInOut(float timeStart, float valueStart, float timeEnd, float valueEnd) => new AnimationCurve();
+    }
     public class Gradient { }
     // A special Unity type with a hardcoded template (not generated from its
     // real fields); the generator must emit the GUIStyle template subtree.

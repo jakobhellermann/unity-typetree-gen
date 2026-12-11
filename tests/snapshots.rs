@@ -73,6 +73,7 @@ const FIXTURES: &[&str] = &[
     "Fixtures.Defaults",
     "Fixtures.ChainedDefaults",
     "Fixtures.BranchingDefaults",
+    "Fixtures.BuiltinDefaults",
     "Fixtures.Strings",
     "Fixtures.NestedEnumField",
     "Fixtures.Pointers",
@@ -657,4 +658,74 @@ fn field_defaults() {
         read("BranchingDefaults"),
         defaults([("conditional", FieldDefault::Unknown)])
     );
+}
+
+#[test]
+fn builtin_field_defaults() {
+    use unity_typetree_gen::{FieldDefault, FieldDefaults};
+
+    fn fields(entries: &[(&str, FieldDefault)]) -> FieldDefault {
+        FieldDefault::Fields(FieldDefaults(
+            entries
+                .iter()
+                .map(|(name, default)| (name.to_string(), default.clone()))
+                .collect(),
+        ))
+    }
+    fn floats(entries: &[(&str, f64)]) -> FieldDefault {
+        let entries: Vec<_> = entries
+            .iter()
+            .map(|&(name, value)| (name, FieldDefault::Float(value)))
+            .collect();
+        fields(&entries)
+    }
+    let keyframe = |time, value, in_slope, out_slope| {
+        floats(&[
+            ("time", time),
+            ("value", value),
+            ("inSlope", in_slope),
+            ("outSlope", out_slope),
+        ])
+    };
+    let curve = |keys: Vec<FieldDefault>| {
+        fields(&[
+            ("m_Curve", FieldDefault::Array(keys)),
+            ("m_PreInfinity", FieldDefault::Int(2)),
+            ("m_PostInfinity", FieldDefault::Int(2)),
+            ("m_RotationOrder", FieldDefault::Int(4)),
+        ])
+    };
+
+    let generator = new_generator(VERSIONS[0]);
+    let got = generator
+        .field_defaults(
+            &fixture_loader,
+            "Fixtures.dll",
+            "Fixtures",
+            "BuiltinDefaults",
+        )
+        .unwrap()
+        .unwrap();
+
+    let FieldDefault::Fields(want) = fields(&[
+        ("scaled", floats(&[("x", 0.25), ("y", 0.25)])),
+        (
+            "linear",
+            curve(vec![
+                keyframe(0.0, 1.0, 0.0, -0.5),
+                keyframe(2.0, 0.0, -0.5, 0.0),
+            ]),
+        ),
+        (
+            "easeInOut",
+            curve(vec![
+                keyframe(0.0, 0.0, 0.0, 0.0),
+                keyframe(1.0, 1.0, 0.0, 0.0),
+            ]),
+        ),
+        ("point", curve(vec![keyframe(1.0, 2.0, 0.0, 0.0)])),
+    ]) else {
+        unreachable!()
+    };
+    assert_eq!(got, want);
 }

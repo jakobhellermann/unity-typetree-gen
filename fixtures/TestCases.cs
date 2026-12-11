@@ -130,6 +130,15 @@ namespace Fixtures
         }
     }
 
+    public class BuiltinDefaults : MonoBehaviour
+    {
+        public Vector2 scaled = 0.25f * Vector3.one;
+        public AnimationCurve linear = AnimationCurve.Linear(0f, 1f, 2f, 0f);
+        public AnimationCurve easeInOut = AnimationCurve.EaseInOut(0f, 0f, 1f, 1f);
+        public AnimationCurve point = AnimationCurve.Linear(1f, 2f, 1f, 3f);
+        public int[] empty = Array.Empty<int>();
+    }
+
     public class Strings : MonoBehaviour
     {
         public string s;
