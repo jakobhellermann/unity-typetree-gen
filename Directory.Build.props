@@ -1,0 +1,8 @@
+<!-- TODO(ai-review): review for style and correctness -->
+<Project>
+  <!-- Source Link's git reader fails on repositories with the relativeworktrees extension, e.g. jj workspaces -->
+  <PropertyGroup>
+    <EnableSourceLink>false</EnableSourceLink>
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
+  </PropertyGroup>
+</Project>
