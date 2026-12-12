@@ -44,6 +44,14 @@ pub(crate) fn call(type_name: &str, method: &str, args: &[Slot]) -> Option<Slot>
     Some(Slot::Value(value))
 }
 
+/// The value Unity serializes for a null or default-constructed field of type `type_name`.
+pub(crate) fn type_default(type_name: &str) -> Option<FieldDefault> {
+    match type_name {
+        "AnimationCurve" => Some(animation_curve(Vec::new())),
+        _ => None,
+    }
+}
+
 fn float(value: &FieldDefault) -> Option<f32> {
     match value {
         FieldDefault::Float(f) => Some(*f as f32),

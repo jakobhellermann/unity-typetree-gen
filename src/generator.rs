@@ -268,7 +268,11 @@ impl<'r> Generator<'r> {
                     vector_with_type(node)
                 };
             }
-            node.default = assignments.get(&*field.name).cloned().flatten();
+            node.default = match assignments.get(&*field.name) {
+                Some(Some(assigned)) => Some(assigned.clone()),
+                _ if is_array_or_list => None,
+                _ => crate::builtins::type_default(&node.ty),
+            };
             out.push(node);
         }
         Ok(out)

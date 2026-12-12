@@ -724,6 +724,8 @@ fn builtin_field_defaults() {
             ]),
         ),
         ("point", curve(vec![keyframe(1.0, 2.0, 0.0, 0.0)])),
+        ("unset", curve(Vec::new())),
+        ("constructed", curve(Vec::new())),
     ]) else {
         unreachable!()
     };

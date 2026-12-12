@@ -137,6 +137,9 @@ namespace Fixtures
         public AnimationCurve easeInOut = AnimationCurve.EaseInOut(0f, 0f, 1f, 1f);
         public AnimationCurve point = AnimationCurve.Linear(1f, 2f, 1f, 3f);
         public int[] empty = Array.Empty<int>();
+        public AnimationCurve unset;
+        public AnimationCurve constructed = new AnimationCurve();
+        public List<AnimationCurve> curves;
     }
 
     public class Strings : MonoBehaviour
