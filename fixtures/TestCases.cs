@@ -130,6 +130,95 @@ namespace Fixtures
         }
     }
 
+    public class CallingDefaults : MonoBehaviour
+    {
+        public int fromInit;
+        public int initialized = 2;
+        public int afterVirtual;
+        public int untouched;
+
+        public CallingDefaults()
+        {
+            Setup();
+            Init();
+            afterVirtual = 3;
+        }
+
+        private void Init()
+        {
+            fromInit = 5;
+        }
+
+        protected virtual void Setup() { }
+    }
+
+    public class LostCallingDefaults : MonoBehaviour
+    {
+        private static int created;
+        public int fromInit;
+
+        public LostCallingDefaults()
+        {
+            created++;
+            Init();
+        }
+
+        private void Init()
+        {
+            fromInit = 7;
+        }
+    }
+
+    public class TrackedDefaults : MonoBehaviour
+    {
+        public List<int> filled = new List<int>();
+        public List<int> empty = new List<int>();
+        public int[] sized = new int[2];
+        public int[] none = new int[0];
+        public Vector3 local;
+        public int afterLocal;
+
+        public TrackedDefaults()
+        {
+            filled.Add(1);
+            var v = new Vector3();
+            v.x = 1;
+            local = v;
+            afterLocal = 6;
+        }
+    }
+
+    public static class DefaultsRegistry
+    {
+        public static void Add(object o) { }
+    }
+
+    public class EscapingDefaults : MonoBehaviour
+    {
+        public int before = 1;
+        public int untouched;
+        public int after;
+
+        public EscapingDefaults()
+        {
+            DefaultsRegistry.Add(this);
+            after = 2;
+        }
+    }
+
+    [Serializable]
+    public class SetterHolder
+    {
+        public int value;
+        public int Value { set { this.value = value; } }
+    }
+
+    public class SetterDefaults : MonoBehaviour
+    {
+        public SetterHolder holder = new SetterHolder { Value = 3 };
+        public int after = 4;
+    }
+
     public class BuiltinDefaults : MonoBehaviour
     {
         public Vector2 scaled = 0.25f * Vector3.one;

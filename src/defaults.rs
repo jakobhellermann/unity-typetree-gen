@@ -30,7 +30,40 @@ pub enum FieldDefault {
 }
 
 /// Constructor assignments by field name; `None` resets the field to its zero value, e.g. `= new List<int>()`.
-pub(crate) type Assignments = HashMap<String, Option<FieldDefault>>;
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Assignments {
+    fields: HashMap<String, Option<FieldDefault>>,
+    /// A call the evaluator doesn't follow may have assigned any field not listed.
+    opaque: bool,
+}
+
+impl Assignments {
+    /// `None` when the field keeps its zero value.
+    pub(crate) fn get(&self, name: &str) -> Option<FieldDefault> {
+        match self.fields.get(name) {
+            Some(value) => value.clone(),
+            None if self.opaque => Some(FieldDefault::Unknown),
+            None => None,
+        }
+    }
+
+    /// `later` ran after `self`, e.g. a derived constructor's body after the base constructor.
+    pub(crate) fn then(&mut self, later: &Assignments) {
+        if later.opaque {
+            self.make_opaque();
+        }
+        self.fields
+            .extend(later.fields.iter().map(|(k, v)| (k.clone(), v.clone())));
+    }
+
+    /// Code the evaluator doesn't follow may have assigned any field, also the ones known so far.
+    fn make_opaque(&mut self) {
+        for value in self.fields.values_mut() {
+            *value = Some(FieldDefault::Unknown);
+        }
+        self.opaque = true;
+    }
+}
 
 /// Assignments of the parameterless instance `.ctor` of `def`, including the `: this(...)` ctors it chains to.
 pub(crate) fn constructor_assignments(
@@ -46,63 +79,112 @@ pub(crate) fn constructor_assignments(
         .into_iter()
         .find(|(_, signature)| signature.parameters.is_empty());
 
-    let mut out = Assignments::new();
+    let mut out = Assignments::default();
     if let Some((ctor, _)) = parameterless {
-        assignments_of(res, ty, ctor, &mut out)?;
+        assignments_of(res, ty, ctor, &mut out, &mut Vec::new())?;
     }
     Ok(out)
 }
 
+/// Assignments to `this` in `method`, a constructor of `ty` or a method it calls on `this`.
 fn assignments_of(
     res: &Resolution,
     ty: TypeIndex,
-    ctor: MethodIndex,
+    method: MethodIndex,
     out: &mut Assignments,
+    calling: &mut Vec<MethodIndex>,
 ) -> Result<(), io::Error> {
-    let instructions = &res.method_body(ctor).map_err(invalid_data)?.instructions;
+    if calling.contains(&method) {
+        out.make_opaque();
+        return Ok(());
+    }
+    calling.push(method);
+
+    let instructions = &res.method_body(method).map_err(invalid_data)?.instructions;
     let branches = instructions.iter().any(is_branch);
 
     // `None` after an instruction the evaluator doesn't model: the stack depth is lost.
-    let mut stack = Some(Vec::new());
+    let mut machine = Some(Machine {
+        res,
+        ty,
+        method,
+        stack: Vec::new(),
+        locals: HashMap::new(),
+        objects: Vec::new(),
+    });
     for (i, instruction) in instructions.iter().enumerate() {
-        if let Instruction::StoreField { param0: field, .. }
-        | Instruction::StoreFieldSkipNullCheck(field) = instruction
-        {
-            let name = field_name(res, field).to_string();
-            let value = match stack.as_mut().map(|stack| (stack.pop(), stack.pop())) {
-                Some((Some(value), Some(Slot::This))) => value.into_default(),
-                // a store into an object the stack still holds copies of, e.g.
-                // `newobj FsmAnimationCurve; dup; …; stfld FsmAnimationCurve::curve`
-                Some((Some(_), Some(_))) => {
-                    stack = None;
-                    continue;
-                }
-                Some(_) => {
-                    return Err(invalid_data(format!(
-                        "IL stack underflow at stfld {name} in {}",
-                        res[ctor].name
-                    )));
-                }
-                None => match instructions[..i] {
-                    [.., Instruction::LoadArgument(0), ref value] => window_value(res, value)?,
-                    _ => Some(FieldDefault::Unknown),
-                },
-            };
-            let value = if branches {
-                Some(FieldDefault::Unknown)
-            } else {
-                value
-            };
-            out.insert(name, value);
+        let Some(current) = machine.as_mut() else {
+            lost_mode(res, ty, instructions, i, branches, out, calling)?;
             continue;
+        };
+        if !current.step(instruction, branches, out, calling)? {
+            machine = None;
+            lost_mode(res, ty, instructions, i, branches, out, calling)?;
         }
+    }
 
-        if let Some(current) = stack.as_mut() {
-            let modeled = step(res, ty, instruction, current, out)?;
-            if !modeled {
-                stack = None;
+    calling.pop();
+    Ok(())
+}
+
+/// After the stack model is lost: `ldarg.0; <constant>; stfld` still stores a known value, and a
+/// call is only followed when `ldarg.0` directly before it makes `this` its receiver.
+fn lost_mode(
+    res: &Resolution,
+    ty: TypeIndex,
+    instructions: &[Instruction],
+    i: usize,
+    branches: bool,
+    out: &mut Assignments,
+    calling: &mut Vec<MethodIndex>,
+) -> Result<(), io::Error> {
+    match &instructions[i] {
+        Instruction::StoreField { param0: field, .. } => {
+            let value = match instructions[..i] {
+                [.., Instruction::LoadArgument(0), ref value] if !branches => {
+                    window_value(res, value)?
+                }
+                _ => Some(FieldDefault::Unknown),
+            };
+            out.fields.insert(field_name(res, field).to_string(), value);
+        }
+        Instruction::Call { param0: source, .. }
+        | Instruction::CallVirtual { param0: source, .. } => {
+            let user_method = method_of(source);
+            let callee = Callee::new(res, user_method)?;
+            if callee.instance {
+                let on_this = callee.name == ".ctor"
+                    || callee.parameters == 0
+                        && matches!(instructions[..i], [.., Instruction::LoadArgument(0)]);
+                if on_this {
+                    call_on_this(res, ty, user_method, &callee.name, out, calling)?;
+                } else {
+                    out.make_opaque();
+                }
             }
         }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// A method `this` calls on itself may assign any of its fields.
+fn call_on_this(
+    res: &Resolution,
+    ty: TypeIndex,
+    method: &UserMethod,
+    name: &str,
+    out: &mut Assignments,
+    calling: &mut Vec<MethodIndex>,
+) -> Result<(), io::Error> {
+    match method {
+        // a base class constructor's assignments come from that class
+        UserMethod::Definition(idx) if name == ".ctor" && idx.parent_type() != ty => {}
+        UserMethod::Reference(_) if name == ".ctor" => {}
+        UserMethod::Definition(idx) if name == ".ctor" || !res[*idx].virtual_member => {
+            assignments_of(res, ty, *idx, out, calling)?;
+        }
+        _ => out.make_opaque(),
     }
     Ok(())
 }
@@ -112,103 +194,224 @@ fn assignments_of(
 pub(crate) enum Slot {
     /// `ldarg.0`
     This,
-    /// `null`, `new T()` and `Array.Empty<T>()`, which serialize like a missing field.
-    Reset,
+    /// `null` and `Array.Empty<T>()`, which serialize like a missing field.
+    Null,
+    /// An object `newobj` or `newarr` created in this method; `dup` copies the index, not the object.
+    Object(usize),
+    /// The object a field of `this` holds, from `ldarg.0; ldfld`.
+    Field(String),
+    /// The address of a local, from `ldloca`.
+    LocalAddress(u16),
     Value(FieldDefault),
 }
 
-impl Slot {
-    fn into_default(self) -> Option<FieldDefault> {
-        match self {
-            Slot::This => Some(FieldDefault::Unknown),
-            Slot::Reset => None,
-            Slot::Value(value) => Some(value),
-        }
-    }
+#[derive(Default)]
+struct Object {
+    /// Changed after `newobj`, e.g. by a property setter, so not default-constructed.
+    mutated: bool,
+    /// Fields of `this` the object was stored into.
+    stored_in: Vec<String>,
 }
 
-/// Apply `instruction` to `stack`; `false` if the evaluator doesn't model it.
-fn step(
-    res: &Resolution,
+struct Machine<'r> {
+    res: &'r Resolution<'r>,
     ty: TypeIndex,
-    instruction: &Instruction,
-    stack: &mut Vec<Slot>,
-    out: &mut Assignments,
-) -> Result<bool, io::Error> {
-    match instruction {
-        Instruction::LoadArgument(0) => stack.push(Slot::This),
-        Instruction::Duplicate => match stack.last() {
-            Some(top) => stack.push(top.clone()),
-            None => return Ok(false),
-        },
-        Instruction::Pop => {
-            if stack.pop().is_none() {
-                return Ok(false);
-            }
-        }
-        Instruction::NewObject(ctor) => {
-            let callee = Callee::new(res, ctor)?;
-            if !pop_n(stack, callee.parameters) {
-                return Ok(false);
-            }
-            stack.push(match callee.parameters {
-                0 => Slot::Reset,
-                _ => Slot::Value(FieldDefault::Unknown),
-            });
-        }
-        Instruction::Call {
-            param0: MethodSource::User(UserMethod::Definition(callee)),
-            ..
-        } if callee.parent_type() == ty && res[*callee].name == ".ctor" => {
-            let parameters = res
-                .method_signature(*callee)
-                .map_err(invalid_data)?
-                .parameters
-                .len();
-            if !pop_n(stack, parameters + 1) {
-                return Ok(false);
-            }
-            assignments_of(res, ty, *callee, out)?;
-        }
-        Instruction::Call { param0: source, .. }
-        | Instruction::CallVirtual { param0: source, .. } => {
-            let callee = Callee::new(res, method_of(source))?;
-            let Some(args) = stack
-                .len()
-                .checked_sub(callee.parameters)
-                .map(|start| stack.split_off(start))
-            else {
-                return Ok(false);
-            };
-            if callee.instance && stack.pop().is_none() {
-                return Ok(false);
-            }
-            if callee.returns {
-                let result = match &callee.type_name {
-                    Some(type_name) if !callee.instance => {
-                        crate::builtins::call(type_name, &callee.name, &args)
-                    }
-                    _ => None,
-                };
-                stack.push(result.unwrap_or(Slot::Value(FieldDefault::Unknown)));
-            }
-        }
-        other => match constant(other) {
-            Some(value) => stack.push(Slot::Value(value)),
-            None if matches!(other, Instruction::LoadNull) => stack.push(Slot::Reset),
-            None => return Ok(false),
-        },
-    }
-    Ok(true)
+    method: MethodIndex,
+    stack: Vec<Slot>,
+    locals: HashMap<u16, Slot>,
+    objects: Vec<Object>,
 }
 
-fn pop_n(stack: &mut Vec<Slot>, n: usize) -> bool {
-    match stack.len().checked_sub(n) {
-        Some(len) => {
-            stack.truncate(len);
-            true
+impl Machine<'_> {
+    fn pop(&mut self) -> Result<Slot, io::Error> {
+        self.stack.pop().ok_or_else(|| {
+            invalid_data(format!(
+                "IL stack underflow in {}",
+                self.res[self.method].name
+            ))
+        })
+    }
+
+    fn pop_n(&mut self, n: usize) -> Result<Vec<Slot>, io::Error> {
+        let start = self.stack.len().checked_sub(n).ok_or_else(|| {
+            invalid_data(format!(
+                "IL stack underflow in {}",
+                self.res[self.method].name
+            ))
+        })?;
+        Ok(self.stack.split_off(start))
+    }
+
+    fn new_object(&mut self) -> Slot {
+        self.objects.push(Object::default());
+        Slot::Object(self.objects.len() - 1)
+    }
+
+    /// `slot` may be changed by code the machine doesn't follow, e.g. a setter, or passed on.
+    fn mutate(&mut self, slot: &Slot, out: &mut Assignments) {
+        match slot {
+            Slot::This => out.make_opaque(),
+            Slot::Object(id) => {
+                let object = &mut self.objects[*id];
+                object.mutated = true;
+                for field in &object.stored_in {
+                    out.fields
+                        .insert(field.clone(), Some(FieldDefault::Unknown));
+                }
+            }
+            Slot::Field(field) => {
+                out.fields
+                    .insert(field.clone(), Some(FieldDefault::Unknown));
+            }
+            Slot::LocalAddress(local) => {
+                self.locals
+                    .insert(*local, Slot::Value(FieldDefault::Unknown));
+            }
+            Slot::Null | Slot::Value(_) => {}
         }
-        None => false,
+    }
+
+    /// The default of a field of `this` that `value` is stored into.
+    fn store(&mut self, field: String, value: Slot, out: &mut Assignments) {
+        let default = match &value {
+            Slot::Null => None,
+            Slot::Object(id) => {
+                self.objects[*id].stored_in.push(field.clone());
+                (self.objects[*id].mutated).then_some(FieldDefault::Unknown)
+            }
+            Slot::Value(value) => Some(value.clone()),
+            Slot::This | Slot::Field(_) | Slot::LocalAddress(_) => {
+                self.mutate(&value, out);
+                Some(FieldDefault::Unknown)
+            }
+        };
+        out.fields.insert(field, default);
+    }
+
+    /// Apply `instruction`; `false` if the machine doesn't model it.
+    fn step(
+        &mut self,
+        instruction: &Instruction,
+        branches: bool,
+        out: &mut Assignments,
+        calling: &mut Vec<MethodIndex>,
+    ) -> Result<bool, io::Error> {
+        let res = self.res;
+        let unknown = || Slot::Value(FieldDefault::Unknown);
+        match instruction {
+            Instruction::LoadArgument(0) => self.stack.push(Slot::This),
+            Instruction::LoadStaticField { .. } => self.stack.push(unknown()),
+            Instruction::LoadNull => self.stack.push(Slot::Null),
+            Instruction::Duplicate => {
+                let top = self.pop()?;
+                self.stack.push(top.clone());
+                self.stack.push(top);
+            }
+            Instruction::Pop => {
+                self.pop()?;
+            }
+            Instruction::LoadLocal(local) => {
+                let value = self.locals.get(local).cloned().unwrap_or_else(unknown);
+                self.stack.push(value);
+            }
+            Instruction::StoreLocal(local) => {
+                let value = self.pop()?;
+                self.locals.insert(*local, value);
+            }
+            Instruction::LoadLocalAddress(local) => self.stack.push(Slot::LocalAddress(*local)),
+            Instruction::InitializeForObject(_) => {
+                let address = self.pop()?;
+                self.mutate(&address, out);
+            }
+            Instruction::LoadField { param0: field, .. } => {
+                let value = match self.pop()? {
+                    Slot::This => Slot::Field(field_name(res, field).to_string()),
+                    _ => unknown(),
+                };
+                self.stack.push(value);
+            }
+            Instruction::StoreField { param0: field, .. } => {
+                let value = self.pop()?;
+                let receiver = self.pop()?;
+                if let Slot::This = receiver {
+                    let name = field_name(res, field).to_string();
+                    if branches {
+                        self.mutate(&value, out);
+                        out.fields.insert(name, Some(FieldDefault::Unknown));
+                    } else {
+                        self.store(name, value, out);
+                    }
+                } else {
+                    self.mutate(&receiver, out);
+                    self.mutate(&value, out);
+                }
+            }
+            Instruction::StoreStaticField { .. } => {
+                let value = self.pop()?;
+                self.mutate(&value, out);
+            }
+            Instruction::NewArray(_) => {
+                let array = match self.pop()? {
+                    Slot::Value(FieldDefault::Int(0)) => self.new_object(),
+                    _ => unknown(),
+                };
+                self.stack.push(array);
+            }
+            Instruction::StoreElement { .. } | Instruction::StoreElementPrimitive { .. } => {
+                let value = self.pop()?;
+                self.pop()?;
+                let array = self.pop()?;
+                self.mutate(&array, out);
+                self.mutate(&value, out);
+            }
+            Instruction::NewObject(ctor) => {
+                let callee = Callee::new(res, ctor)?;
+                for arg in self.pop_n(callee.parameters)? {
+                    self.mutate(&arg, out);
+                }
+                let object = match callee.parameters {
+                    0 => self.new_object(),
+                    _ => unknown(),
+                };
+                self.stack.push(object);
+            }
+            Instruction::Call { param0: source, .. }
+            | Instruction::CallVirtual { param0: source, .. } => {
+                let user_method = method_of(source);
+                let callee = Callee::new(res, user_method)?;
+                let args = self.pop_n(callee.parameters)?;
+                for arg in &args {
+                    self.mutate(arg, out);
+                }
+                if callee.instance {
+                    match self.pop()? {
+                        Slot::This => {
+                            call_on_this(res, self.ty, user_method, &callee.name, out, calling)?
+                        }
+                        receiver => self.mutate(&receiver, out),
+                    }
+                }
+                if callee.returns {
+                    let result = match &callee.type_name {
+                        Some(type_name) if !callee.instance => {
+                            crate::builtins::call(type_name, &callee.name, &args)
+                        }
+                        _ => None,
+                    };
+                    self.stack.push(result.unwrap_or_else(unknown));
+                }
+            }
+            Instruction::BoxValue(_) | Instruction::Convert(_) => {
+                let value = self.pop()?;
+                self.mutate(&value, out);
+                self.stack.push(unknown());
+            }
+            other => match constant(other) {
+                Some(value) => self.stack.push(Slot::Value(value)),
+                None => return Ok(false),
+            },
+        }
+        Ok(true)
     }
 }
 

@@ -157,7 +157,7 @@ impl<'r> Generator<'r> {
             &mut children,
             limit,
             true,
-            &Assignments::new(),
+            &Assignments::default(),
         )?;
 
         // the data of [SerializeReference] fields goes into one registry at the end of the
@@ -189,9 +189,9 @@ impl<'r> Generator<'r> {
         let mut assignments = if self.read_defaults {
             defaults::constructor_assignments(ctx.res, def)?
         } else {
-            Assignments::new()
+            Assignments::default()
         };
-        assignments.extend(derived.iter().map(|(k, v)| (k.clone(), v.clone())));
+        assignments.then(derived);
 
         if let Some(base) = self.inherited_base(ctx, def)? {
             self.recursive_type_load(&base.ctx(), base.def, out, depth, true, &assignments)?;
@@ -268,10 +268,10 @@ impl<'r> Generator<'r> {
                     vector_with_type(node)
                 };
             }
-            node.default = match assignments.get(&*field.name) {
-                Some(Some(assigned)) => Some(assigned.clone()),
-                _ if is_array_or_list => None,
-                _ => crate::builtins::type_default(&node.ty),
+            node.default = match assignments.get(&field.name) {
+                Some(assigned) => Some(assigned),
+                None if is_array_or_list => None,
+                None => crate::builtins::type_default(&node.ty),
             };
             out.push(node);
         }
@@ -345,7 +345,7 @@ impl<'r> Generator<'r> {
             &mut out,
             available_depth,
             false,
-            &Assignments::new(),
+            &Assignments::default(),
         )?;
         Ok(out)
     }

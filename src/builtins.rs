@@ -14,7 +14,7 @@ pub(crate) fn call(type_name: &str, method: &str, args: &[Slot]) -> Option<Slot>
         .collect::<Option<_>>()?;
 
     let value = match (type_name, method, args.as_slice()) {
-        ("System.Array", "Empty", []) => return Some(Slot::Reset),
+        ("System.Array", "Empty", []) => return Some(Slot::Null),
         ("UnityEngine.Vector3", "get_one", []) => vector(&[("x", 1.0), ("y", 1.0), ("z", 1.0)]),
         ("UnityEngine.Vector3", "op_Multiply", [FieldDefault::Float(d), v]) => {
             let [x, y, z] = components(v, ["x", "y", "z"])?;

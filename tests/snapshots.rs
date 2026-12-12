@@ -74,6 +74,11 @@ const FIXTURES: &[&str] = &[
     "Fixtures.ChainedDefaults",
     "Fixtures.BranchingDefaults",
     "Fixtures.BuiltinDefaults",
+    "Fixtures.CallingDefaults",
+    "Fixtures.LostCallingDefaults",
+    "Fixtures.SetterDefaults",
+    "Fixtures.TrackedDefaults",
+    "Fixtures.EscapingDefaults",
     "Fixtures.Strings",
     "Fixtures.NestedEnumField",
     "Fixtures.Pointers",
@@ -657,6 +662,43 @@ fn field_defaults() {
     assert_eq!(
         read("BranchingDefaults"),
         defaults([("conditional", FieldDefault::Unknown)])
+    );
+    assert_eq!(
+        read("CallingDefaults"),
+        defaults([
+            ("fromInit", FieldDefault::Int(5)),
+            ("initialized", FieldDefault::Unknown),
+            ("afterVirtual", FieldDefault::Int(3)),
+            ("untouched", FieldDefault::Unknown),
+        ])
+    );
+    assert_eq!(
+        read("LostCallingDefaults"),
+        defaults([("fromInit", FieldDefault::Int(7))])
+    );
+    assert_eq!(
+        read("TrackedDefaults"),
+        defaults([
+            ("filled", FieldDefault::Unknown),
+            ("sized", FieldDefault::Unknown),
+            ("local", FieldDefault::Unknown),
+            ("afterLocal", FieldDefault::Int(6)),
+        ])
+    );
+    assert_eq!(
+        read("EscapingDefaults"),
+        defaults([
+            ("before", FieldDefault::Unknown),
+            ("untouched", FieldDefault::Unknown),
+            ("after", FieldDefault::Int(2)),
+        ])
+    );
+    assert_eq!(
+        read("SetterDefaults"),
+        defaults([
+            ("holder", FieldDefault::Unknown),
+            ("after", FieldDefault::Int(4)),
+        ])
     );
 }
 

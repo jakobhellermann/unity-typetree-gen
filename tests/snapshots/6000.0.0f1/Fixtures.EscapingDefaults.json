@@ -1,0 +1,26 @@
+[
+  {
+    "m_Type": "EscapingDefaults",
+    "m_Name": "Base",
+    "m_Level": 0,
+    "m_MetaFlag": 0
+  },
+  {
+    "m_Type": "int",
+    "m_Name": "before",
+    "m_Level": 1,
+    "m_MetaFlag": 0
+  },
+  {
+    "m_Type": "int",
+    "m_Name": "untouched",
+    "m_Level": 1,
+    "m_MetaFlag": 0
+  },
+  {
+    "m_Type": "int",
+    "m_Name": "after",
+    "m_Level": 1,
+    "m_MetaFlag": 0
+  }
+]
