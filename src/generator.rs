@@ -105,6 +105,8 @@ pub(crate) struct Generator<'r> {
     loader: &'r crate::assembly::Loader<'r>,
     using_managed_reference: bool,
     read_defaults: bool,
+    /// A parameterless method that runs after the constructor, e.g. PlayMaker's `FsmStateAction.Reset`.
+    defaults_after: Option<&'r str>,
 }
 
 impl<'r> Generator<'r> {
@@ -119,12 +121,20 @@ impl<'r> Generator<'r> {
             loader,
             using_managed_reference: false,
             read_defaults: false,
+            defaults_after: None,
         }
     }
 
     /// Fill [`TemplateField::default`] from the constructors.
     pub(crate) fn with_defaults(mut self) -> Self {
         self.read_defaults = true;
+        self
+    }
+
+    /// [`Self::with_defaults`], then the assignments of the nearest `method` up the class hierarchy.
+    pub(crate) fn with_defaults_after(mut self, method: &'r str) -> Self {
+        self.read_defaults = true;
+        self.defaults_after = Some(method);
         self
     }
 
@@ -149,16 +159,14 @@ impl<'r> Generator<'r> {
             return Ok(None);
         };
 
+        let later = match self.defaults_after {
+            Some(method) => self.method_assignments(&TypeCtx::root(res), def, method)?,
+            None => Assignments::default(),
+        };
+
         let mut children = Vec::new();
         let limit = serialization_limit(self.version);
-        self.recursive_type_load(
-            &TypeCtx::root(res),
-            def,
-            &mut children,
-            limit,
-            true,
-            &Assignments::default(),
-        )?;
+        self.recursive_type_load(&TypeCtx::root(res), def, &mut children, limit, true, &later)?;
 
         // the data of [SerializeReference] fields goes into one registry at the end of the
         // object, so a class only ever held by such a field has none of its own
@@ -168,6 +176,22 @@ impl<'r> Generator<'r> {
             children.push(managed_references_registry("references", self.version));
         }
         Ok(Some((children, object && object_header)))
+    }
+
+    /// Assignments of the nearest implementation of `method` on `def` or a base class.
+    fn method_assignments(
+        &self,
+        ctx: &TypeCtx<'r>,
+        def: &'r TypeDefinition<'r>,
+        method: &str,
+    ) -> Result<Assignments, io::Error> {
+        if let Some(assignments) = defaults::method_assignments(ctx.res, def, method)? {
+            return Ok(assignments);
+        }
+        match self.inherited_base(ctx, def)? {
+            Some(base) => self.method_assignments(&base.ctx(), base.def, method),
+            None => Ok(Assignments::default()),
+        }
     }
 
     fn recursive_type_load(

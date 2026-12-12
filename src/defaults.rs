@@ -86,6 +86,32 @@ pub(crate) fn constructor_assignments(
     Ok(out)
 }
 
+/// Assignments of `def`'s own parameterless instance method `name`; `None` if `def` doesn't
+/// implement one.
+pub(crate) fn method_assignments(
+    res: &Resolution,
+    def: &TypeDefinition,
+    name: &str,
+) -> Result<Option<Assignments>, io::Error> {
+    let ty = type_index(res, def)?;
+    let mut candidates = Vec::new();
+    for (idx, method) in res.enumerate_methods(ty) {
+        if method.name == name && !method.abstract_member {
+            let signature = res.method_signature(idx).map_err(invalid_data)?;
+            if signature.instance && signature.parameters.is_empty() {
+                candidates.push(idx);
+            }
+        }
+    }
+    let [method] = candidates[..] else {
+        return Ok(None);
+    };
+
+    let mut out = Assignments::default();
+    assignments_of(res, ty, method, &mut out, &mut Vec::new())?;
+    Ok(Some(out))
+}
+
 /// Assignments to `this` in `method`, a constructor of `ty` or a method it calls on `this`.
 fn assignments_of(
     res: &Resolution,

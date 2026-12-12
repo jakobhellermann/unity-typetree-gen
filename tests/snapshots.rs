@@ -78,6 +78,9 @@ const FIXTURES: &[&str] = &[
     "Fixtures.LostCallingDefaults",
     "Fixtures.SetterDefaults",
     "Fixtures.TrackedDefaults",
+    "Fixtures.ResetBase",
+    "Fixtures.ResetDefaults",
+    "Fixtures.InheritedResetDefaults",
     "Fixtures.EscapingDefaults",
     "Fixtures.Strings",
     "Fixtures.NestedEnumField",
@@ -675,6 +678,32 @@ fn field_defaults() {
     assert_eq!(
         read("LostCallingDefaults"),
         defaults([("fromInit", FieldDefault::Int(7))])
+    );
+    let after_reset = |type_name: &str| {
+        generator
+            .field_defaults_after(
+                &fixture_loader,
+                "Fixtures.dll",
+                "Fixtures",
+                type_name,
+                "Reset",
+            )
+            .unwrap()
+            .unwrap()
+    };
+    assert_eq!(
+        after_reset("ResetDefaults"),
+        defaults([
+            ("initialized", FieldDefault::Int(0)),
+            ("fromReset", FieldDefault::Int(2)),
+        ])
+    );
+    assert_eq!(
+        after_reset("InheritedResetDefaults"),
+        defaults([
+            ("fromBaseReset", FieldDefault::Int(1)),
+            ("own", FieldDefault::Int(3)),
+        ])
     );
     assert_eq!(
         read("TrackedDefaults"),

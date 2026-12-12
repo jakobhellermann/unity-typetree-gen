@@ -201,6 +201,28 @@ impl AssemblyTypeTreeGenerator {
         Ok(Some(crate::defaults::collect(&children)))
     }
 
+    /// [`Self::field_defaults`], then the assignments of the nearest parameterless `method` up the class
+    /// hierarchy, e.g. PlayMaker's `Reset` for a parameter an older FSM didn't save.
+    pub fn field_defaults_after(
+        &self,
+        loader: &Loader,
+        assembly_name: &str,
+        namespace: &str,
+        type_name: &str,
+        method: &str,
+    ) -> Result<Option<FieldDefaults>, std::io::Error> {
+        let Some(primary) = self.resolution(assembly_name, loader)? else {
+            return Ok(None);
+        };
+        let Some((children, _)) = Generator::new(self, &self.unity_version, loader)
+            .with_defaults_after(method)
+            .read(primary, namespace, type_name, false)?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(crate::defaults::collect(&children)))
+    }
+
     /// Convenience: generate using a loader that reads `<managed_dir>/<assembly_name>`.
     pub fn generate_from_dir(
         &self,

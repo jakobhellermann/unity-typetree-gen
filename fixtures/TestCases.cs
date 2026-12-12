@@ -206,6 +206,33 @@ namespace Fixtures
         }
     }
 
+    public class ResetBase : MonoBehaviour
+    {
+        public int fromBaseReset;
+
+        public virtual void Reset()
+        {
+            fromBaseReset = 1;
+        }
+    }
+
+    public class ResetDefaults : ResetBase
+    {
+        public int initialized = 5;
+        public int fromReset;
+
+        public override void Reset()
+        {
+            fromReset = 2;
+            initialized = 0;
+        }
+    }
+
+    public class InheritedResetDefaults : ResetBase
+    {
+        public int own = 3;
+    }
+
     [Serializable]
     public class SetterHolder
     {

@@ -1,0 +1,20 @@
+[
+  {
+    "m_Type": "InheritedResetDefaults",
+    "m_Name": "Base",
+    "m_Level": 0,
+    "m_MetaFlag": 0
+  },
+  {
+    "m_Type": "int",
+    "m_Name": "fromBaseReset",
+    "m_Level": 1,
+    "m_MetaFlag": 0
+  },
+  {
+    "m_Type": "int",
+    "m_Name": "own",
+    "m_Level": 1,
+    "m_MetaFlag": 0
+  }
+]
